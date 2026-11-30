@@ -11,9 +11,7 @@ use Illuminate\Validation\Rule;
 
 class NotificationController extends Controller
 {
-    public function __construct(private readonly FirebaseCloudMessaging $messaging)
-    {
-    }
+    public function __construct(private readonly FirebaseCloudMessaging $messaging) {}
 
     public function index()
     {
@@ -45,10 +43,10 @@ class NotificationController extends Controller
         $notification = PushNotification::create($validated);
 
         // If not scheduled, send immediately when the notification is active.
-        if ($validated['is_active'] && !($validated['scheduled_at'] ?? null)) {
+        if ($validated['is_active'] && ! ($validated['scheduled_at'] ?? null)) {
             $result = $this->deliver($notification);
 
-            if (! $result['sent']) {
+            if (! $result['sent'] || ($result['paused'] ?? false) || ($result['retry'] ?? false)) {
                 return redirect()->route('admin.notifications.index')
                     ->with('error', $result['message']);
             }
@@ -131,19 +129,34 @@ class NotificationController extends Controller
         $result = $this->deliver($notification);
 
         return redirect()->back()
-            ->with($result['sent'] ? 'success' : 'error', $result['message']);
+            ->with($result['sent'] && ! ($result['paused'] ?? false) && ! ($result['retry'] ?? false) ? 'success' : 'error', $result['message']);
     }
 
     public function deliver(PushNotification $notification): array
     {
-        $targetUsers = $this->getTargetUsers($notification->target_audience);
+        // A private notification stays private on every manual or scheduled retry.
+        $targetUsers = $notification->target_user_id !== null
+            ? User::query()->whereKey($notification->target_user_id)->get()
+            : $this->getTargetUsers($notification->target_audience);
 
         $result = $this->messaging->sendNotification($notification, $targetUsers);
 
-        if ($result['sent'] > 0 || ($result['processed'] ?? false)) {
-            $notification->update(['sent_at' => now()]);
+        $updates = [];
+        if (isset($result['delivery_state'])) {
+            $updates['data'] = array_replace($notification->data ?? [], ['_firebase_delivery' => $result['delivery_state']]);
+        }
+        if ($result['paused'] ?? false) {
+            $updates['is_active'] = false;
+        } elseif ($result['processed'] ?? false) {
+            $updates['sent_at'] = now();
+            if (! isset($result['delivery_state']) && isset($notification->data['_firebase_delivery'])) {
+                $updates['data'] = $notification->publicData();
+            }
         } elseif (! ($result['retry'] ?? false)) {
-            $notification->update(['is_active' => false]);
+            $updates['is_active'] = false;
+        }
+        if ($updates !== []) {
+            $notification->update($updates);
         }
 
         return $result;

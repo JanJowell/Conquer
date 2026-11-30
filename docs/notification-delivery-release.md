@@ -1,6 +1,39 @@
 # Scheduled notification recovery release
 
-Prepared: 2026-10-25. Status: local release candidate; not deployed.
+Prepared: 2026-10-25. Reviewed and deployed: **2026-12-01 (Asia/Manila)**.
+Status: **deployed; one authorized private test accepted by Firebase and confirmed
+by the user in both the phone notification and participant-app notification list.**
+
+## December 1 release result
+
+- Web deployment: `ade12983-d34e-4939-abf6-0dcb7df92afc` (SUCCESS).
+- Scheduler deployment: `e92a79a8-6827-409d-85bf-b28883b72b2a` (SUCCESS).
+- Each service used its own previously deployed baseline plus the scoped
+  notification overlay. Worker and MySQL deployments were unchanged.
+- Existing credentials, feature settings, the fixed archive activation boundary,
+  local `.env`, Git HEAD and index were preserved. No APK was built.
+- All **92 migrations** were already applied. No schema change was needed.
+  The existing startup hook's certificate preview found zero changes.
+- Read-only preflight found no active pending scheduled or unscheduled notices,
+  no queued jobs, and four inactive unsent notices. Those four were left alone.
+- Before the private test, live checks confirmed unchanged records across 15
+  event/history/notification tables, public health HTTP 200, exact web runtime
+  source hashes and successful rendering of the notification index/show/edit
+  views. No login, audit write or sender command was used for those checks.
+- Private test notification **36** targeted one explicitly authorized account.
+  An outbound guard restricted FCM requests to that account's saved tokens and
+  blocked redirects, topics and conditions. Firebase accepted one device. The
+  user then confirmed both phone and in-app display; this is user-reported
+  device evidence, not an independently observed phone session.
+- No historical notice was reactivated, repaired or resent. Existing notices
+  were unchanged by the private test. Temporary SSH keys were revoked and only
+  their generated temporary files were removed.
+
+The release also corrects recipient selection in the Admin/scheduled delivery
+path: a non-null `target_user_id` takes precedence over the audience, including
+on retries. A private notice with no saved device must never fall back to other
+audience members. Five isolated regressions reproduced the old problem before
+the correction and passed afterward.
 
 ## Scope
 
@@ -14,21 +47,25 @@ This uses the existing notification `data` JSON field. No migration, new environ
 
 ## Verification
 
-- Complete Laravel suite: 436 passed, 2 skipped, 2,639 assertions.
-- Scheduler regression suite: 29 passed, 248 assertions.
-- Scoped Pint formatting, Git whitespace checks, and Blade compilation passed.
+- December 1 focused notification/achievement checks: **36 passed, 290 assertions**.
+- Scoped Pint formatting and Git whitespace checks passed. Live compiled Blade
+  rendering passed for notification index, show, edit and the recovery message.
 - Scheduler tests use an in-memory database, simulated HTTP, and an ephemeral test-only RSA key. No live delivery is needed for these tests.
+- Historical October 25 validation: full suite 436 passed, 2 skipped, 2,639
+  assertions; scheduler suite 29 passed, 248 assertions. The full suite was not
+  repeated merely to release this scoped correction.
 
-## Pre-deployment gates
+## Completed release checks
 
-- [ ] Review the exact commit contents; exclude `.env`, service-account JSON, private backup/recovery notes, operational scripts, and unrelated tests.
+- [x] Review the exact source overlay; exclude `.env`, service-account JSON, private backup/recovery notes, operational scripts, and unrelated local work.
 - [x] Through authorized read-only production access, inventory active unsent scheduled notifications: due now versus future, audience, and whether `target_user_id` is populated. Do not print message bodies, email addresses, or device tokens.
 - [x] Review pending deliveries: none at the snapshot below. Recheck if release is delayed or notifications are created in the meantime. Do not run `notifications:send-scheduled` merely to inspect the queue: it sends messages. Do not automatically reactivate or resend historical records.
-- [ ] Verify the release revision and deployment hooks before authorizing deployment; an existing startup hook can perform operations beyond this patch.
-- [ ] Confirm the relevant web, worker, and scheduler services use the intended release revision.
-- [ ] Check health and admin notification pages after deployment. Send a private test only with explicit recipient authorization and a path that targets that account alone, not an audience-wide admin notification.
+- [x] Verify the release revisions and deployment hooks. No pending migrations or startup certificate changes were found.
+- [x] Update web and scheduler. Leave the worker unchanged: no application queued push job uses this delivery path, and no queued job was pending.
+- [x] Check public health and render the Admin notification pages after deployment.
+- [x] Obtain explicit recipient authorization, send one private account-targeted test and record the user's phone and in-app confirmation.
 
-### Production queue snapshot
+### Historical production queue snapshot (October 25)
 
 Checked on 2026-10-25 at 07:00:29 UTC (15:00:29 Asia/Manila), through the existing web deployment `40108ffc-30d9-442e-945f-7dba53169675`. Runtime project, environment, and service identities were checked before querying. Database reads ran inside a MySQL read-only transaction, which was rolled back afterward.
 
@@ -38,7 +75,10 @@ Checked on 2026-10-25 at 07:00:29 UTC (15:00:29 Asia/Manila), through the existi
 - No message bodies, email addresses, credential values, or device tokens were emitted.
 - Temporary SSH access was revoked; the registry subsequently reported no registered keys. Temporary private/public keys, public discovery copy, and known-hosts files were removed.
 
-This is a point-in-time snapshot, not a guarantee that the queue remains empty. No notification was sent, no application record was changed, and no deployment occurred. This document is not deployment authorization.
+This October 25 snapshot is historical, not a guarantee that the queue remains
+empty. No notification, application write or deployment occurred during that
+inspection. The separate December 1 release and authorized private test are
+recorded above. This document does not authorize any further delivery or replay.
 
 ## Recovery and limits
 
