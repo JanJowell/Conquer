@@ -6,9 +6,14 @@ use App\Models\CheckpointScanPlan;
 use App\Models\Event;
 use App\Models\Registration;
 use App\Models\User;
+use App\Services\CheckpointRecordingPilot;
 use App\Services\CheckpointScanRecorder;
 use App\Services\FinishScanToken;
+use Dotenv\Repository\Adapter\ArrayAdapter;
+use Dotenv\Repository\RepositoryBuilder;
+use Illuminate\Config\Repository;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Env;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -68,11 +73,62 @@ function checkpointPilotInput(array $fixture): array
         'token' => app(FinishScanToken::class)->issue($fixture['registration']), 'client_scan_id' => (string) Str::uuid()];
 }
 
+function checkpointPilotConfiguration(array $variables = []): array
+{
+    $originalEnvironment = Env::getRepository();
+    // Only this in-memory adapter is used: no .env file or process variable writes.
+    $environment = RepositoryBuilder::createWithNoAdapters()->addAdapter(ArrayAdapter::class)->make();
+    foreach ($variables as $name => $value) {
+        $environment->set($name, $value);
+    }
+    $repository = new ReflectionProperty(Env::class, 'repository');
+
+    try {
+        $repository->setValue(null, $environment);
+
+        return require base_path('config/checkpoint_scanning.php');
+    } finally {
+        $repository->setValue(null, $originalEnvironment);
+    }
+}
+
 test('pilot configuration defaults remain off and unselected', function () {
-    $defaults = require base_path('config/checkpoint_scanning.php');
+    $defaults = checkpointPilotConfiguration();
     expect($defaults['enabled'])->toBeFalse()->and($defaults['scope'])->toBe('pilot')->and($defaults['pilot_event_id'])->toBeNull()
         ->and($defaults['pilot_category_id'])->toBeNull();
 });
+
+test('configuration fixtures restore the original environment repository and values', function () {
+    $variables = ['CHECKPOINT_SCANNING_ENABLED' => 'true', 'CHECKPOINT_SCANNING_SCOPE' => 'eligible',
+        'CHECKPOINT_SCANNING_PILOT_EVENT_ID' => '17', 'CHECKPOINT_SCANNING_PILOT_CATEGORY_ID' => '29'];
+    $originalEnvironment = Env::getRepository();
+    $originalValues = [];
+    foreach (array_keys($variables) as $name) {
+        $originalValues[$name] = $originalEnvironment->get($name);
+    }
+
+    expect(checkpointPilotConfiguration($variables))->toBe(['enabled' => true, 'scope' => 'eligible',
+        'pilot_event_id' => '17', 'pilot_category_id' => '29'])
+        ->and(Env::getRepository())->toBe($originalEnvironment);
+    foreach ($originalValues as $name => $value) {
+        expect(Env::getRepository()->get($name))->toBe($value);
+    }
+});
+
+test('unset and blank environment IDs remain distinct and cannot select a pilot', function (?string $id) {
+    $variables = ['CHECKPOINT_SCANNING_ENABLED' => 'true'];
+    if ($id !== null) {
+        $variables['CHECKPOINT_SCANNING_PILOT_EVENT_ID'] = $id;
+        $variables['CHECKPOINT_SCANNING_PILOT_CATEGORY_ID'] = $id;
+    }
+    $settings = checkpointPilotConfiguration($variables);
+    expect($settings['enabled'])->toBeTrue()->and($settings['scope'])->toBe('pilot')
+        ->and($settings['pilot_event_id'])->toBe($id)->and($settings['pilot_category_id'])->toBe($id);
+
+    $policy = new CheckpointRecordingPilot(new Repository(['checkpoint_scanning' => $settings]));
+    expect(fn () => $policy->assertAllowed(17, 29))->toThrow(CheckpointScanException::class,
+        'Checkpoint recording requires a configured pilot event and category.');
+})->with(['unset' => [null], 'blank' => ['']]);
 
 test('enabling the master flag alone cannot open a checkpoint plan or store', function (string $missing) {
     $fixture = checkpointPilotFixture();
