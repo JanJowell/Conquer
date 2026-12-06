@@ -1,12 +1,13 @@
 # Event submission, approval and reviewed revisions
 
 Implemented locally on October 30, 2026 (Asia/Manila), then deployed to Railway
-production on November 2 after local acceptance. See
-[the production release record](event-review-release-2026-11-02.md) for the exact
-package, tests, backup and live verification. Historical local-only notes below
-describe those earlier checkpoints. No provider key, real `.env`, Flutter source
-or APK changed, and no real account, event, participant result, payment or
-certificate was created for testing this workflow.
+production on November 2 after local acceptance. The readable submitted-setup
+summary was separately released on November 4, as recorded below. These are
+completed releases, not pending deployment tasks; status was reconciled December
+7. Historical local-only notes below describe earlier verification checkpoints.
+No provider key, real `.env`, Flutter source or APK changed, and no real account,
+event, participant result, payment or certificate was created for testing this
+workflow.
 
 ## User flow
 
@@ -193,16 +194,20 @@ disabled in `phpunit.xml` and the test process used a temporary 512 MiB limit.
 No real PHP configuration or `.env` was changed.
 
 The local signed-in checks were subsequently accepted by the user. The November 2
-production release and its read-only verification are recorded in the linked
-release document above. No signed-in production submission/approval was performed
-by the release scripts; that remains a normal-use acceptance check, without
-creating or approving real events solely for testing.
+production release reached SUCCESS; deployed-source, migration and business-record
+preservation checks passed. Exactly the two review migrations were applied,
+without inventing historical approvals or snapshots. Release scripts did not
+perform a signed-in production submission/approval; their read-only checks are
+not evidence of that human workflow. Do not create or approve real events solely
+to repeat a release check.
 
 ## Readable pending-submission summary — November 4, 2026
 
-Implemented locally; this UI follow-up has not been pushed or deployed. The
-November 2 workflow release and later payment-selector deployment do not contain
-this follow-up.
+Initially implemented and accepted locally, then pushed and deployed separately
+on November 4. The deployment reached SUCCESS; deployed-source and unchanged-data
+checks passed. The earlier workflow and payment-selector deployments did not
+contain this follow-up. Detailed operational receipts remain private; they are
+not required to follow this public workflow guide.
 
 For an initial event submission in Pending Review, **Complete submitted setup,
 routes and payment options** now shows labeled event details instead of raw JSON.
@@ -234,6 +239,11 @@ Local verification used synthetic fixtures and an in-memory SQLite database:
 - Frontend production build, targeted PHP formatting and syntax, JavaScript
   syntax and whitespace checks passed.
 
-Next acceptance check: refresh a local Pending Review event and expand the
-submitted setup as its Event Manager and as Admin. A separate release decision
-is required before this display change reaches production.
+The user accepted the readable display and authorized its focused release. The
+production-based package subsequently passed 689 backend tests (two skipped),
+the same focused/audit checks and three browser checks. It excluded unrelated
+working-folder notification changes at that release checkpoint. These test
+counts describe the November 4 package, not the latest repository suite. The
+display change is released and accepted; no further deployment or application
+change is required by this note. Automated/read-only release checks do not claim
+an independently observed signed-in production check in both roles.

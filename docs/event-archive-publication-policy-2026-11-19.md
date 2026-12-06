@@ -1,8 +1,13 @@
 # Publication-based archiving and restored-event windows
 
-Implemented locally; not deployed or enabled. No application or production
-database migration or event action was performed. This supersedes the initial automatic-archive
-policy, not the point-in-time evidence in earlier release reports.
+Released and enabled in production on November 19, 2026, after explicit approval
+and a passing read-only preview. The publication-policy migration was applied;
+web and scheduler received the same fixed activation boundary. This completed
+status was reconciled December 7; it is not a fresh audit of live settings.
+
+This supersedes the initial automatic-archive policy, not the point-in-time
+evidence in earlier release reports. The test results below describe the earlier
+isolated verification phase; they are not outstanding deployment work.
 
 ## Agreed behavior
 
@@ -34,11 +39,11 @@ safeguards still apply. Admin can manually archive during the new window.
 This does not delete events or modify participant registrations, payments,
 results, feedback, certificates or checkpoint evidence.
 
-## Settings: leave OFF for now
+## Released settings
 
 ```dotenv
-EVENT_AUTO_ARCHIVE_ENABLED=false
-EVENT_AUTO_ARCHIVE_ACTIVATED_AT=
+EVENT_AUTO_ARCHIVE_ENABLED=true
+EVENT_AUTO_ARCHIVE_ACTIVATED_AT=2026-11-19T07:03:52+08:00
 ```
 
 `EVENT_AUTO_ARCHIVE_ACTIVATED_AT` is a separately approved, **fixed ISO-8601
@@ -53,10 +58,16 @@ fails closed with a clear command error, including for dry runs. A future
 activation permits no automatic archive before that instant. The disabled
 write path still returns before schema or database queries.
 
-No real `.env` or Railway variable was changed. The new example setting is
-documented only in `.env.example` and application configuration.
+These were the approved production settings for web and scheduler. Local
+`.env` settings were not changed by activation. To pause automation, disable
+the switch on both services and refresh cached configuration without moving
+the activation timestamp or resetting event metadata.
 
-## Additive migration, not yet applied to XAMPP or production
+## Additive migration
+
+Applied to production on November 19, before enabling automation. The release
+added only this migration (89 to 90 applied at that checkpoint), preserving
+existing business records and leaving historical publication metadata NULL.
 
 ```text
 2026_11_19_000001_add_event_archive_publication_policy.php
@@ -104,7 +115,8 @@ mail/notifications used fake/test transports. No production service was contacte
 A subsequent [native MySQL verification](event-archive-policy-native-verification-2026-11-19.md)
 passed **604 assertions** against synthetic records in an isolated MySQL 9.7.4
 instance. The test server was stopped and its disposable data removed afterward.
-That is separate from these SQLite tests; XAMPP and production remain unmigrated.
+That was separate from these SQLite tests and preceded the production migration
+and activation recorded below.
 
 Private test receipt:
 
@@ -123,19 +135,22 @@ matched before/after. A repository-wide whitespace check also reported an
 existing extra EOF blank line in `resources/css/app.css`; that unrelated file
 was left unchanged.
 
-## Later deployment and enablement
+## Completed deployment and enablement — November 19, 2026
 
-1. Review/package the new source and migration; retain the earlier immutable
-   release packages as historical evidence. The compatible native database
-   rehearsal is complete, as linked above; it does not deploy or enable anything.
-2. Release the revised backend and scheduler with archiving OFF. Do not enable
-   an older cron image: it does not understand the protected-publication cohort.
-3. Separately agree the fixed activation timestamp, refresh compiled production
-   configuration consistently and inspect a read-only preview using the revised
-   eligibility rules. The earlier eleven-event preview is now historical and
-   must not be treated as the new policy's candidate list.
-4. Enable only with separate explicit approval. No deployment, setting update,
-   real migration or archive action is authorized by this local implementation.
+1. The revised backend and scheduler were deployed with automation OFF, applying
+   the publication-policy migration. Read-only source, data-preservation, health
+   and history checks passed.
+2. A separately authorized read-only preview using the deployed policy found
+   **14 existing visible events protected and zero eligible events** at that
+   time. The earlier eleven-event preview is historical, not this policy's
+   candidate list or a current production count.
+3. Automation was enabled with the fixed timestamp above. Web and scheduler
+   configuration deployments succeeded. Cached web settings and the schedule's
+   enable filter were checked; the scheduler was rebuilt with the same settings,
+   but its short-lived runtime cache was not separately read over SSH.
+4. No archive action was forced or observed during activation. The daily job
+   remains scheduled for 04:00 Asia/Manila. Activation is complete; do not repeat
+   deployment or reset the boundary to finish these historical release steps.
 
 Earlier preview/release helpers hard-pin older source and deployment IDs. Do
 not retarget them blindly or use their old eligibility explanation for this

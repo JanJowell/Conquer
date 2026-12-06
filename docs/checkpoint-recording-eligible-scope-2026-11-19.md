@@ -2,8 +2,11 @@
 
 ## Scope and configuration
 
-Implemented locally November 19, 2026. Production deployment and the second-category
-phone check are not yet complete.
+Released November 19, 2026; the additional-category phone check was confirmed
+by the user on November 20. This completes the beyond-pilot rollout acceptance.
+This is a dated release record, reconciled December 7, not a fresh inspection of
+live settings. The newer scanner retry fix has a separate pending phone check,
+as described below.
 
 ```dotenv
 CHECKPOINT_SCANNING_ENABLED=true
@@ -54,16 +57,38 @@ Existing locking and database uniqueness constraints were not changed.
 
 ## Bounded release and acceptance
 
-Release only this change over the last deployed source, preserving the archive
-activation boundary and excluding unrelated notification/maintenance work. Only
-the web service needs the new scope. No migration, data backfill, automatic scan,
-Git push or APK build is part of this change.
+The November 19 web deployment
+`d4937132-7310-4308-b673-7b4b11795001` reached SUCCESS. Deployed source and cached
+`eligible` scope were verified. Only the web service was deployed for this change;
+pilot IDs were retained for rollback, the archive activation boundary was
+preserved, and worker, scheduler and database deployments were unchanged.
+Read-only checks verified 90 already-applied migrations, no pending migrations,
+unchanged business records, public health and event discovery. No schema change,
+data backfill or scanner contract change was required.
 
-After the deployment succeeds, use the current scanner to select one other
-eligible event/category, refresh its plan, explicitly select its checkpoint and
-record an authorized demo participant. Verify the saved history. A real scan
-creates a permanent checkpoint visit, so the owner chooses the demo registration;
-do not manufacture or alter a real participant's eligibility for this check.
+The release-day readiness check found only the original pilot category. That
+temporary acceptance gap was closed on November 20: the user selected the
+different event `hehe` / `3K Open`, reported successful server-confirmed visits at
+Checkpoint 1 and Checkpoint 2, and confirmed both in the web history. This is
+user-reported phone/browser evidence, separate from the automated tests above.
+See the [checkpoint history guide](checkpoint-history-guide.md) and
+[recording API contract](checkpoint-recording-api.md) for the operating flow.
+
+### Separate scanner follow-up
+
+The later scanner retry fix at commit `bba5c77` preserves the original uncertain
+payload and UUID after subsequent eligibility denials, while blocking new capture.
+The scanner-side handoff reports 213 passing tests and an already-built regular
+APK containing that fix. Its installation and phone verification are not yet
+confirmed. This does not reopen the completed beyond-pilot rollout, and no
+additional APK build is needed merely to update this release record.
+
+An unconfirmed attempt must be resolved before updating or restarting the scanner:
+retry information remains memory-only. Install an update without uninstalling or
+clearing app data; avoid deliberately disrupting a real participant's scan to test
+an uncertain retry.
+
+## Rollback
 
 If needed, restore `CHECKPOINT_SCANNING_SCOPE=pilot` with its existing configured
 IDs, or disable the master switch, then refresh the deployed configuration.
