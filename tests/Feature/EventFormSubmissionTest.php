@@ -267,6 +267,49 @@ test('editing requires the current review version when submitting', function () 
     expect($event->fresh()->review_status)->toBe('draft')->and($event->reviews()->count())->toBe(0);
 });
 
+test('past event dates are rejected by the server on create and edit with input and saved setup preserved', function (bool $editing) {
+    $manager = directReviewManager();
+    $this->actingAs($manager);
+    $event = $editing ? directReviewDraft($this, $manager) : null;
+    $before = $event ? app(EventReviewWorkflow::class)->snapshot($event) : null;
+    $past = today()->subDay()->toDateString();
+    $payload = $event ? directReviewEditPayload($event) : directReviewPayload();
+    foreach (['event_date', 'event_end_date', 'registration_deadline'] as $key) {
+        $payload[$key] = $past;
+    }
+    $payload['categories'][0]['scheduled_start_date'] = $past;
+    $payload['categories'][0]['scheduled_end_date'] = $past;
+    $response = $event ? $this->put(route('admin.events.update', $event), $payload)
+        : $this->post(route('admin.events.store'), $payload);
+    $response->assertSessionHasErrors('event_date')->assertSessionHasInput('event_date', $past);
+    expect(EventReview::count())->toBe(0);
+    if ($event) {
+        expect(app(EventReviewWorkflow::class)->snapshot($event))->toBe($before);
+    } else {
+        expect(Event::count())->toBe(0)->and(Storage::disk('public')->allFiles())->toBe([]);
+    }
+})->with([false, true]);
+
+test('past dates remain valid for private draft creation and editing but do not submit a review', function () {
+    $past = today()->subDay()->toDateString();
+    $payload = directReviewPayload(['intent' => 'draft', 'event_date' => $past, 'event_end_date' => $past, 'registration_deadline' => $past]);
+    $payload['categories'][0]['scheduled_start_date'] = $past;
+    $payload['categories'][0]['scheduled_end_date'] = $past;
+    $this->actingAs(directReviewManager())->post(route('admin.events.store'), $payload)->assertSessionHasNoErrors();
+    $event = Event::sole();
+    $payload = directReviewEditPayload($event);
+    foreach (['event_date', 'event_end_date', 'registration_deadline'] as $key) {
+        $payload[$key] = $past;
+    }
+    $payload['categories'][0]['scheduled_start_date'] = $past;
+    $payload['categories'][0]['scheduled_end_date'] = $past;
+    $payload['intent'] = 'draft';
+    $payload['title'] = 'Edited historical private draft';
+    $this->put(route('admin.events.update', $event), $payload)->assertSessionHasNoErrors();
+    expect($event->fresh()->review_status)->toBe('draft')->and($event->fresh()->event_date->toDateString())->toBe($past)
+        ->and($event->fresh()->title)->toBe('Edited historical private draft')->and(EventReview::count())->toBe(0);
+});
+
 test('an event that already started today cannot be submitted', function () {
     $this->travelTo(today()->setTime(10, 0));
     $date = today()->toDateString();

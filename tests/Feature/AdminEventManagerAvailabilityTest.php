@@ -2,6 +2,7 @@
 
 use App\Models\Event;
 use App\Models\User;
+use App\Services\EventReviewWorkflow;
 
 function managerAvailabilityEvent(User $manager, array $overrides = []): Event
 {
@@ -174,4 +175,68 @@ test('event form includes only the current managers schedule and no reassignment
         ->assertDontSee('name="manager_id"', false)
         ->assertSee('Own Schedule Conflict')
         ->assertDontSee('Other Manager Private Schedule');
+});
+
+test('create edit and revision forms expose a private schedule warning with the correct exclusions', function (string $mode) {
+    $manager = User::factory()->create(['role' => User::ROLE_EVENT_MANAGER]);
+    $other = User::factory()->create(['role' => User::ROLE_EVENT_MANAGER]);
+    $booking = managerAvailabilityEvent($manager, ['title' => 'Owned booking', 'end_time' => '10:00:30']);
+    managerAvailabilityEvent($other, ['title' => 'Other manager private booking']);
+    managerAvailabilityEvent($manager, ['title' => 'Cancelled booking'])
+        ->forceFill(['cancelled_at' => now(), 'status' => 'cancelled'])->save();
+    $event = null;
+    if ($mode !== 'create') {
+        $event = managerAvailabilityEvent($manager, ['title' => 'Event being edited',
+            'event_date' => '2030-06-11', 'event_end_date' => '2030-06-11',
+            'banner_image' => 'events/banners/synthetic.png', 'type_details' => ['cutoff_time' => '3 hours']]);
+        if ($mode === 'revision') {
+            $event->categories()->create(['name' => '5K Open', 'distance_km' => 5, 'status' => 'open',
+                'scheduled_start_date' => '2030-06-11', 'scheduled_end_date' => '2030-06-11',
+                'scheduled_start_time' => '07:00', 'scheduled_end_time' => '10:00', 'price_cents' => 0]);
+            $event = approveEventSetupForTest($event);
+            $event = app(EventReviewWorkflow::class)->startRevision($event, $manager, $event->review_version);
+        }
+    }
+    $countBefore = Event::count();
+    $response = $this->actingAs($manager)->get($event ? route('admin.events.edit', $event) : route('admin.events.create'))
+        ->assertOk()->assertSee('data-event-manager-availability', false)
+        ->assertDontSee('name="manager_id"', false);
+    $dom = new DOMDocument;
+    $previous = libxml_use_internal_errors(true);
+    try {
+        $dom->loadHTML('<?xml encoding="UTF-8">'.$response->getContent());
+    } finally {
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+    }
+    $xpath = new DOMXPath($dom);
+    $warning = $xpath->query('//*[@data-event-manager-availability]')->item(0);
+    expect($warning->getAttribute('data-manager-id'))->toBe((string) $manager->id)
+        ->and($xpath->query('.//*[@role="status" and @aria-live="polite"]', $warning)->length)->toBe(1);
+    $data = json_decode($xpath->query('//script[@data-event-manager-schedules]')->item(0)->textContent, true, flags: JSON_THROW_ON_ERROR);
+    expect(array_keys($data))->toBe([$manager->id])
+        ->and(array_column($data[$manager->id], 'id'))->toBe([$booking->id])
+        ->and($data[$manager->id][0]['end_time'])->toBe('10:00:30')
+        ->and(Event::count())->toBe($countBefore);
+})->with(['create', 'edit', 'revision']);
+
+test('booking titles cannot break out of the schedule JSON into executable markup', function () {
+    $manager = User::factory()->create(['role' => User::ROLE_EVENT_MANAGER]);
+    $title = '</script><img id="availability-xss" src=x onerror=alert(1)>';
+    managerAvailabilityEvent($manager, ['title' => $title]);
+    $response = $this->actingAs($manager)->get(route('admin.events.create'))->assertOk();
+    expect($response->getContent())->not->toContain($title)
+        ->and($response->getContent())->toContain('\\u003C');
+});
+
+test('the server still rejects a booking added after the edit page was loaded and retains input', function () {
+    $manager = User::factory()->create(['role' => User::ROLE_EVENT_MANAGER]);
+    $event = managerAvailabilityEvent($manager, ['title' => 'Unchanged draft']);
+    $this->actingAs($manager)->get(route('admin.events.edit', $event))->assertOk();
+    $conflict = managerAvailabilityEvent($manager, ['title' => 'Later booking']);
+    $response = $this->put(route('admin.events.update', $event), managerAvailabilityPayload([
+        'title' => 'Retained proposed title', 'review_version' => $event->review_version, 'intent' => 'draft',
+    ]))->assertSessionHasErrors('manager_id')->assertSessionHasInput('title', 'Retained proposed title');
+    expect($response->getSession()->get('errors')->first('manager_id'))->toContain($conflict->title);
+    expect($event->fresh()->title)->toBe('Unchanged draft')->and(Event::count())->toBe(2);
 });

@@ -1,6 +1,15 @@
 @once
     <link rel="stylesheet" href="{{ asset('css/event-review-submit.css') }}?v={{ filemtime(public_path('css/event-review-submit.css')) }}">
 @endonce
+@php
+    $eventDateNow = now();
+    $eventSubmissionClock = ['now' => $eventDateNow->getTimestampMs(), 'timeZone' => config('app.timezone')];
+    $eventCalendarFloor = $event ? '' : $eventDateNow->toDateString();
+    $eventCalendarStart = old('event_date', $event?->event_date?->format('Y-m-d')) ?? '';
+    $eventCalendarEnd = old('event_end_date', $event?->event_end_date?->format('Y-m-d') ?? $event?->event_date?->format('Y-m-d')) ?? '';
+    $eventCalendarMinimum = max($eventCalendarFloor, $eventCalendarStart);
+@endphp
+<script type="application/json" data-event-submission-clock>@json($eventSubmissionClock)</script>
 @if ($event)
     <input type="hidden" name="review_version" value="{{ $event->review_version }}">
 @endif
@@ -37,12 +46,15 @@
     <div>
         <label for="event_date" class="mb-2 block text-sm font-medium text-[#3d4757]">Event Start Date <x-event-field-requirement kind="required" /></label>
         <input id="event_date" name="event_date" type="date" value="{{ old('event_date', $event?->event_date?->format('Y-m-d')) }}"
+            @if (! $event) min="{{ $eventDateNow->toDateString() }}" @endif
             class="h-12 w-full rounded-2xl border border-[#d9dee7] px-4 text-sm text-[#151b26] outline-none transition focus:border-[#aeb7c3] focus:ring-2 focus:ring-[#eef1f5]">
+        <p class="mt-2 text-xs leading-5 text-[#6d7685]">For review, choose today or a future date.</p>
     </div>
 
     <div>
         <label for="event_end_date" class="mb-2 block text-sm font-medium text-[#3d4757]">Event End Date <x-event-field-requirement kind="required" /></label>
         <input id="event_end_date" name="event_end_date" type="date" value="{{ old('event_end_date', $event?->event_end_date?->format('Y-m-d') ?? $event?->event_date?->format('Y-m-d')) }}"
+            @if ($eventCalendarMinimum) min="{{ $eventCalendarMinimum }}" @endif
             class="h-12 w-full rounded-2xl border border-[#d9dee7] px-4 text-sm text-[#151b26] outline-none transition focus:border-[#aeb7c3] focus:ring-2 focus:ring-[#eef1f5]">
         <p class="mt-2 text-xs leading-5 text-[#6d7685]">Use the same date as the start for a one-day event.</p>
     </div>
@@ -50,15 +62,17 @@
     <div>
         <label for="registration_deadline" class="mb-2 block text-sm font-medium text-[#3d4757]">Registration Deadline <x-event-field-requirement kind="submission" /></label>
         <input id="registration_deadline" name="registration_deadline" type="date" value="{{ old('registration_deadline', $event?->registration_deadline?->format('Y-m-d')) }}"
+            @if ($eventCalendarFloor) min="{{ $eventCalendarFloor }}" @endif
+            @if ($eventCalendarStart) max="{{ $eventCalendarStart }}" @endif
             class="h-12 w-full rounded-2xl border border-[#d9dee7] px-4 text-sm text-[#151b26] outline-none transition focus:border-[#aeb7c3] focus:ring-2 focus:ring-[#eef1f5]">
-        <p class="mt-2 text-xs leading-5 text-[#6d7685]">Must be on or before the event date.</p>
+        <p class="mt-2 text-xs leading-5 text-[#6d7685]">Must be on or before the event date. For review, choose today or a future deadline.</p>
     </div>
 
     <div>
         <label for="start_time" class="mb-2 block text-sm font-medium text-[#3d4757]">Event Start Time <x-event-field-requirement kind="submission" /></label>
         <input id="start_time" name="start_time" type="time" value="{{ old('start_time', $event?->start_time?->format('H:i')) }}"
             class="h-12 w-full rounded-2xl border border-[#d9dee7] px-4 text-sm text-[#151b26] outline-none transition focus:border-[#aeb7c3] focus:ring-2 focus:ring-[#eef1f5]">
-        <p class="mt-2 text-xs leading-5 text-[#6d7685]">Also needed when an event end time is entered, even when saving a draft.</p>
+        <p class="mt-2 text-xs leading-5 text-[#6d7685]">Required with an end time. For review, the start must be in the future. Times follow {{ config('app.timezone') }}.</p>
     </div>
 
     <div>
@@ -67,6 +81,12 @@
             class="h-12 w-full rounded-2xl border border-[#d9dee7] px-4 text-sm text-[#151b26] outline-none transition focus:border-[#aeb7c3] focus:ring-2 focus:ring-[#eef1f5]">
         <p class="mt-2 text-xs leading-5 text-[#6d7685]">Required for submission. The end date and time must be after the start date and time; overnight events can end the next day.</p>
     </div>
+
+    <div data-event-manager-availability data-manager-id="{{ auth()->id() }}"
+        class="hidden min-w-0 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-800 [overflow-wrap:anywhere] md:col-span-2">
+        <p id="manager-availability-message" role="status" aria-live="polite" aria-atomic="true"></p>
+    </div>
+    <script type="application/json" data-event-manager-schedules>@json($managerSchedules ?? [])</script>
 
     @php
         $selectedEventType = old('interest_type', $event?->interest_type);
@@ -320,6 +340,8 @@
                         <div>
                             <label class="mb-2 block text-sm font-medium text-[#3d4757]">Gun Start Date <x-event-field-requirement kind="required" /></label>
                             <input name="categories[{{ $index }}][scheduled_start_date]" type="date" value="{{ $categoryRow['scheduled_start_date'] ?? '' }}" required
+                                @if ($eventCalendarMinimum) min="{{ $eventCalendarMinimum }}" @endif
+                                @if ($eventCalendarEnd) max="{{ $eventCalendarEnd }}" @endif
                                 class="h-12 w-full rounded-2xl border border-[#d9dee7] bg-white px-4 text-sm text-[#151b26] outline-none">
                         </div>
 
@@ -333,6 +355,8 @@
                         <div>
                             <label class="mb-2 block text-sm font-medium text-[#3d4757]">End Date <x-event-field-requirement kind="required" /></label>
                             <input name="categories[{{ $index }}][scheduled_end_date]" type="date" value="{{ $categoryRow['scheduled_end_date'] ?? '' }}" required
+                                @if ($categoryCalendarEndMinimum = max($eventCalendarMinimum, $categoryRow['scheduled_start_date'] ?? '')) min="{{ $categoryCalendarEndMinimum }}" @endif
+                                @if ($eventCalendarEnd) max="{{ $eventCalendarEnd }}" @endif
                                 class="h-12 w-full rounded-2xl border border-[#d9dee7] bg-white px-4 text-sm text-[#151b26] outline-none">
                         </div>
 
@@ -526,7 +550,10 @@
                     @endforeach
                     <div>
                         <label class="mb-2 block text-sm font-medium text-[#3d4757]">Gun Start Date <x-event-field-requirement kind="required" /></label>
-                        <input name="categories[__INDEX__][scheduled_start_date]" type="date" data-category-start-date required class="h-12 w-full rounded-2xl border border-[#d9dee7] bg-white px-4 text-sm text-[#151b26] outline-none">
+                        <input name="categories[__INDEX__][scheduled_start_date]" type="date" data-category-start-date required
+                            @if ($eventCalendarMinimum) min="{{ $eventCalendarMinimum }}" @endif
+                            @if ($eventCalendarEnd) max="{{ $eventCalendarEnd }}" @endif
+                            class="h-12 w-full rounded-2xl border border-[#d9dee7] bg-white px-4 text-sm text-[#151b26] outline-none">
                     </div>
                     <div>
                         <label class="mb-2 block text-sm font-medium text-[#3d4757]">Gun Start Time <x-event-field-requirement kind="required" /></label>
@@ -535,7 +562,10 @@
                     </div>
                     <div>
                         <label class="mb-2 block text-sm font-medium text-[#3d4757]">End Date <x-event-field-requirement kind="required" /></label>
-                        <input name="categories[__INDEX__][scheduled_end_date]" type="date" data-category-end-date required class="h-12 w-full rounded-2xl border border-[#d9dee7] bg-white px-4 text-sm text-[#151b26] outline-none">
+                        <input name="categories[__INDEX__][scheduled_end_date]" type="date" data-category-end-date required
+                            @if ($eventCalendarMinimum) min="{{ $eventCalendarMinimum }}" @endif
+                            @if ($eventCalendarEnd) max="{{ $eventCalendarEnd }}" @endif
+                            class="h-12 w-full rounded-2xl border border-[#d9dee7] bg-white px-4 text-sm text-[#151b26] outline-none">
                     </div>
                     <div>
                         <label class="mb-2 block text-sm font-medium text-[#3d4757]">End Time <x-event-field-requirement kind="required" /></label>
@@ -659,9 +689,6 @@
                     </option>
                 @endforeach
             </select>
-            <p id="manager-availability-message" class="mt-2 text-xs leading-5 text-[#6d7685]" aria-live="polite">
-                Select the event dates and times to check the manager's availability.
-            </p>
         </div>
     @endif
 
@@ -700,103 +727,6 @@
         const categoryHeading = document.querySelector('[data-category-heading]');
         const categoryLabels = @json($categoryLabels);
         const eventStartDate = document.querySelector('#event_date');
-        const eventEndDate = document.querySelector('#event_end_date');
-        const eventStartTime = document.querySelector('#start_time');
-        const eventEndTime = document.querySelector('#end_time');
-        const managerSelect = document.querySelector('#manager_id');
-        const managerAvailabilityMessage = document.querySelector('#manager-availability-message');
-        const managerSchedules = @json($managerSchedules ?? []);
-
-        const schedulesOverlap = (candidate, existing) => {
-            if (! candidate.event_date || ! existing.event_date) return false;
-
-            const candidateEndDate = candidate.event_end_date || candidate.event_date;
-            const existingEndDate = existing.event_end_date || existing.event_date;
-            const datesOverlap = candidate.event_date <= existingEndDate
-                && candidateEndDate >= existing.event_date;
-
-            if (! datesOverlap) return false;
-
-            const hasCompleteTimes = candidate.start_time && candidate.end_time
-                && existing.start_time && existing.end_time;
-
-            if (! hasCompleteTimes) return true;
-
-            const candidateStart = new Date(`${candidate.event_date}T${candidate.start_time}`);
-            const candidateEnd = new Date(`${candidateEndDate}T${candidate.end_time}`);
-            const existingStart = new Date(`${existing.event_date}T${existing.start_time}`);
-            const existingEnd = new Date(`${existingEndDate}T${existing.end_time}`);
-
-            return candidateStart < existingEnd && candidateEnd > existingStart;
-        };
-
-        const formatManagerConflict = (event) => {
-            const dateOptions = { month: 'short', day: 'numeric', year: 'numeric' };
-            const startDate = new Date(`${event.event_date}T00:00:00`).toLocaleDateString(undefined, dateOptions);
-            const endDateValue = event.event_end_date || event.event_date;
-            const endDate = new Date(`${endDateValue}T00:00:00`).toLocaleDateString(undefined, dateOptions);
-            const dateRange = event.event_date === endDateValue ? startDate : `${startDate} to ${endDate}`;
-
-            return `${event.title} (${dateRange})`;
-        };
-
-        const refreshManagerAvailability = () => {
-            if (! managerSelect || ! managerAvailabilityMessage) return;
-
-            const candidate = {
-                event_date: eventStartDate?.value || '',
-                event_end_date: eventEndDate?.value || eventStartDate?.value || '',
-                start_time: eventStartTime?.value || '',
-                end_time: eventEndTime?.value || '',
-            };
-
-            Array.from(managerSelect.options).forEach((option) => {
-                if (! option.value) return;
-                option.dataset.baseLabel ||= option.textContent.trim();
-                option.textContent = option.dataset.baseLabel;
-            });
-
-            if (! candidate.event_date) {
-                managerAvailabilityMessage.className = 'mt-2 text-xs leading-5 text-[#6d7685]';
-                managerAvailabilityMessage.textContent = 'Select the event dates and times to check the manager\'s availability.';
-                return;
-            }
-
-            Array.from(managerSelect.options).forEach((option) => {
-                if (! option.value) return;
-                const conflict = (managerSchedules[option.value] || [])
-                    .find((event) => schedulesOverlap(candidate, event));
-                option.dataset.conflict = conflict ? 'true' : 'false';
-                option.textContent = conflict
-                    ? `${option.dataset.baseLabel} — Unavailable`
-                    : `${option.dataset.baseLabel} — Available`;
-            });
-
-            const selectedOption = managerSelect.selectedOptions[0];
-            if (! selectedOption?.value) {
-                managerAvailabilityMessage.className = 'mt-2 text-xs leading-5 text-[#6d7685]';
-                managerAvailabilityMessage.textContent = 'Choose a manager to see their availability for this schedule.';
-                return;
-            }
-
-            const conflict = (managerSchedules[selectedOption.value] || [])
-                .find((event) => schedulesOverlap(candidate, event));
-
-            if (conflict) {
-                managerAvailabilityMessage.className = 'mt-2 text-xs font-medium leading-5 text-rose-600';
-                managerAvailabilityMessage.textContent = `Unavailable: already assigned to ${formatManagerConflict(conflict)}. Change the manager or schedule.`;
-                return;
-            }
-
-            managerAvailabilityMessage.className = 'mt-2 text-xs font-medium leading-5 text-emerald-700';
-            managerAvailabilityMessage.textContent = 'Available for this event schedule.';
-        };
-
-        [eventStartDate, eventEndDate, eventStartTime, eventEndTime, managerSelect].forEach((field) => {
-            field?.addEventListener('change', refreshManagerAvailability);
-        });
-        refreshManagerAvailability();
-
         const refreshCategoryDistanceFields = (row) => {
             const selectedType = eventTypeSelect?.value || '';
             const usesSegmentedDistances = ['Triathlon', 'Duathlon'].includes(selectedType);

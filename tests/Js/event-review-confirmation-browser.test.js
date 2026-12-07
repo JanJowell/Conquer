@@ -265,6 +265,56 @@ test('event review confirmation preserves validated setup and submits only once 
             assert.equal(await open(), true, 'programmatic submission without a submitter still asks for confirmation');
             await click(cancel);
         });
+        await load('schedule-conflict');
+        await evaluate('fillSetup()');
+        await t.test('manager sees a safe schedule warning before submit and conflicting click Enter and requestSubmit never open confirmation', async () => {
+            const warning = '[data-event-manager-availability]';
+            await until(`!document.querySelector('${warning}').classList.contains('hidden')`);
+            const message = await evaluate("document.getElementById('manager-availability-message').textContent");
+            assert.match(message, /Synthetic booked event/);
+            assert.match(message, /8:00 AM to 10:00 AM/);
+            assert.equal(await evaluate("document.querySelector('[name=manager_id]') === null"), true);
+            assert.equal(await evaluate(`document.querySelector('${warning} img') === null && !window.syntheticScheduleUnsafe`), true);
+            const before = await evaluate('setupSnapshot()');
+            await click(submit);
+            assert.equal(await open(), false);
+            assert.equal(await evaluate('document.activeElement.id'), 'event_date');
+            assert.equal(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
+            await evaluate("document.querySelector('form').requestSubmit(); document.getElementById('title').focus()");
+            await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
+            await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            assert.equal(await open(), false);
+            assert.equal(submissions.length, 2);
+            assert.deepEqual(await evaluate('setupSnapshot()'), before, 'all entered values and selected files are retained');
+        });
+        await t.test('same-day non-overlap clears the warning and normal confirmation remains available', async () => {
+            await evaluate(`for (const name of ['end_time','categories[0][scheduled_end_time]']) {
+                const field = document.getElementsByName(name)[0]; field.value = '08:00'; field.dispatchEvent(new Event('input',{bubbles:true}));
+            }`);
+            await until("document.querySelector('[data-event-manager-availability]').classList.contains('hidden')");
+            assert.notEqual(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
+            await click(submit);
+            assert.equal(await open(), true);
+            await click(cancel);
+            assert.equal(submissions.length, 2);
+        });
+        await t.test('confirmation rechecks a schedule changed without input events and cannot override the overlap', async () => {
+            await click(submit);
+            assert.equal(await open(), true);
+            await evaluate("document.getElementById('end_time').value = '12:00'");
+            await click(confirm);
+            assert.equal(await open(), false);
+            assert.equal(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
+            assert.equal(submissions.length, 2);
+        });
+        await t.test('late server booking errors point to visible schedule fields and clear when edited', async () => {
+            await load('schedule-server-error');
+            assert.equal(await evaluate("document.querySelector('[data-event-error-field=manager_id]').getAttribute('href')"), '#event_date');
+            assert.equal(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
+            await evaluate("const field=document.getElementById('event_date'); field.value='2026-12-02'; field.dispatchEvent(new Event('change',{bubbles:true}))");
+            await until("document.querySelector('[data-event-errors]').hidden");
+            assert.notEqual(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
+        });
         for (const [mode, revision] of [['saved-empty', false], ['confirmation-revision', true]]) {
             await t.test(mode + ' uses the right copy and works at narrow widths', async () => {
                 await load(mode);
@@ -293,6 +343,229 @@ test('event review confirmation preserves validated setup and submits only once 
             assert.equal(await evaluate('fallbackConfirmCount'), 1);
             assert.match(submissions[2], /name="intent"\r\n\r\nsubmit/);
             assert.match(submissions[2], /name="review_version"\r\n\r\n0/);
+        });
+        // Dates use the frozen Laravel clock, even when this browser is in a
+        // different timezone and its real wall-clock date is unrelated.
+        await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Pacific/Honolulu' });
+        const fillFuture = () => evaluate(`(() => {
+            fillSetup();
+            for (const [name,value] of Object.entries({registration_deadline:'2026-12-01',start_time:'11:00',
+                'categories[0][scheduled_start_time]':'11:00'})) {
+                const field=document.getElementsByName(name)[0];field.value=value;
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+            }
+        })()`);
+        await t.test('new date floor and valid today feedback follow Laravel rather than browser timezone', async () => {
+            await load('dates-clock');
+            await fillFuture();
+            assert.equal(await evaluate("document.getElementById('event_date').min"), '2026-12-01');
+            assert.equal(await evaluate("JSON.parse(document.querySelector('[data-event-submission-clock]').textContent).timeZone"), 'Asia/Manila');
+            assert.notEqual(await evaluate("document.getElementById('start_time').getAttribute('aria-invalid')"), 'true');
+            await click(submit);
+            assert.equal(await open(), true, 'today remains usable when the start is upcoming');
+            await click(cancel);
+        });
+        await t.test('past dates warn immediately and block click Enter and requestSubmit without losing setup', async () => {
+            const beforePosts = submissions.length;
+            await evaluate("{const field=document.getElementById('event_date');field.value='2026-11-30';field.dispatchEvent(new Event('input',{bubbles:true}));}");
+            await until("document.getElementById('event_date').getAttribute('aria-invalid') === 'true'");
+            assert.equal(await evaluate("document.getElementById('event_date').validity.rangeUnderflow"), true);
+            assert.match(await evaluate("document.getElementById('event_date').parentElement.querySelector('[data-event-inline-error]').textContent"), /today or a future event date/);
+            const before = await evaluate('setupSnapshot()');
+            await click(submit);
+            await evaluate("document.querySelector('form').requestSubmit();document.getElementById('title').focus()");
+            await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' });
+            await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            assert.equal(await open(), false);
+            assert.equal(submissions.length, beforePosts);
+            assert.deepEqual(await evaluate('setupSnapshot()'), before);
+            await evaluate("{const field=document.getElementById('event_date');field.value='2026-12-01';field.dispatchEvent(new Event('change',{bubbles:true}));}");
+            await until("document.getElementById('event_date').getAttribute('aria-invalid') !== 'true'");
+        });
+        await t.test('already-started time warns immediately and confirmation rechecks changes without input events', async () => {
+            const beforePosts = submissions.length;
+            await evaluate("{const field=document.getElementById('start_time');field.value='10:00';field.dispatchEvent(new Event('change',{bubbles:true}));}");
+            await until("document.getElementById('start_time').getAttribute('aria-invalid') === 'true'");
+            assert.match(await evaluate("document.getElementById('start_time').parentElement.querySelector('[data-event-inline-error]').textContent"), /future event start time/);
+            await click(submit);
+            assert.equal(await open(), false);
+            await evaluate("{const field=document.getElementById('start_time');field.value='11:00';field.dispatchEvent(new Event('input',{bubbles:true}));}");
+            await click(submit);
+            assert.equal(await open(), true);
+            await evaluate("document.getElementById('start_time').value='10:00'");
+            const before = await evaluate('setupSnapshot()');
+            await click(confirm);
+            assert.equal(await open(), false);
+            assert.equal(submissions.length, beforePosts);
+            assert.deepEqual(await evaluate('setupSnapshot()'), before);
+            assert.equal(await evaluate('document.activeElement.id'), 'start_time');
+        });
+        await t.test('historical reviewed revisions retain old dates and can still save privately', async () => {
+            await load('dates-history');
+            assert.equal(await evaluate("document.getElementById('event_date').hasAttribute('min')"), false);
+            assert.equal(await evaluate("document.getElementById('event_date').value"), '2026-11-29');
+            assert.notEqual(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
+            await fillFuture();
+            await evaluate(`for (const name of ['event_date','event_end_date','registration_deadline',
+                'categories[0][scheduled_start_date]','categories[0][scheduled_end_date]']) {
+                const field=document.getElementsByName(name)[0];field.value='2026-11-29';field.dispatchEvent(new Event('change',{bubbles:true}));
+            }`);
+            await click(submit);
+            assert.equal(await open(), false);
+            assert.equal(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
+            const before = await evaluate('setupSnapshot()');
+            const beforePosts = submissions.length;
+            await click('[name="intent"][value="draft"]');
+            await waitForPosts(beforePosts + 1);
+            assert.match(submissions.at(-1), /name="intent"\r\n\r\ndraft/);
+            assert.deepEqual(await evaluate('setupSnapshot()'), before);
+            assert.equal(await open(), false);
+        });
+        await t.test('a long-open form advances the date floor without rewriting input and Save Draft bypasses it', async () => {
+            await load('dates-clock');
+            await fillFuture();
+            await click(submit);
+            assert.equal(await open(), true);
+            const before = await evaluate('setupSnapshot()');
+            await evaluate(`const actualNow=performance.now.bind(performance);
+                Object.defineProperty(performance,'now',{configurable:true,value:()=>actualNow()+14*60*60*1000});
+                window.dispatchEvent(new Event('focus'));`);
+            assert.equal(await evaluate("document.getElementById('event_date').min"), '2026-12-02');
+            await click(confirm);
+            assert.equal(await open(), false);
+            assert.equal(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
+            assert.deepEqual(await evaluate('setupSnapshot()'), before);
+            const beforePosts = submissions.length;
+            await click('[name="intent"][value="draft"]');
+            await waitForPosts(beforePosts + 1);
+            assert.match(submissions.at(-1), /name="intent"\r\n\r\ndraft/);
+            assert.deepEqual(await evaluate('setupSnapshot()'), before);
+        });
+        await t.test('moving a server-rejected start to a future date clears its dependent error', async () => {
+            await load('dates-server-error');
+            assert.equal(await evaluate("document.getElementById('start_time').getAttribute('aria-invalid')"), 'true');
+            await evaluate("{const field=document.getElementById('event_date');field.value='2026-12-02';field.dispatchEvent(new Event('input',{bubbles:true}));}");
+            await until("document.querySelector('[data-event-errors]').hidden");
+            assert.notEqual(await evaluate("document.getElementById('start_time').getAttribute('aria-invalid')"), 'true');
+        });
+        const setDates = (values) => evaluate(`(() => {
+            for (const [name,value] of Object.entries(${JSON.stringify(values)})) {
+                const field=document.getElementsByName(name)[0];field.value=value;
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+            }
+        })()`);
+        const dateState = (name) => evaluate(`(() => {
+            const field=document.getElementsByName(${JSON.stringify(name)})[0];
+            return {value:field.value,min:field.min,max:field.max,underflow:field.validity.rangeUnderflow,
+                overflow:field.validity.rangeOverflow,invalid:field.getAttribute('aria-invalid') === 'true'};
+        })()`);
+        await t.test('all four calendars constrain new dates and invalid deadlines and end dates warn without rewriting', async () => {
+            await load('dates-clock');
+            for (const name of ['event_end_date','registration_deadline','categories[0][scheduled_start_date]','categories[0][scheduled_end_date]']) {
+                assert.equal((await dateState(name)).min, '2026-12-01');
+                assert.equal((await dateState(name)).max, '');
+            }
+            await fillFuture();
+            await setDates({event_date:'2026-12-03',event_end_date:'2026-12-05',registration_deadline:'2026-12-03',
+                'categories[0][scheduled_start_date]':'2026-12-03','categories[0][scheduled_end_date]':'2026-12-05'});
+            assert.equal((await dateState('event_end_date')).min, '2026-12-03');
+            assert.equal((await dateState('registration_deadline')).max, '2026-12-03');
+            for (const [value,flag] of [['2026-11-30','underflow'],['2026-12-04','overflow']]) {
+                await setDates({registration_deadline:value});
+                const state = await dateState('registration_deadline');
+                assert.equal(state.value, value);
+                assert.equal(state[flag], true);
+                assert.equal(state.invalid, true);
+                await click(submit);
+                assert.equal(await open(), false);
+            }
+            await setDates({registration_deadline:'2026-12-03',event_end_date:'2026-12-02'});
+            assert.equal((await dateState('registration_deadline')).invalid, false);
+            assert.equal((await dateState('event_end_date')).underflow, true);
+            assert.equal((await dateState('event_end_date')).invalid, true);
+            const before = await evaluate('setupSnapshot()');
+            const beforePosts = submissions.length;
+            await click('[name="intent"][value="draft"]');
+            await waitForPosts(beforePosts + 1);
+            assert.match(submissions.at(-1), /name="intent"\r\n\r\ndraft/);
+            assert.deepEqual(await evaluate('setupSnapshot()'), before);
+        });
+        await t.test('category dates stay within a multi-day event and end follows that category gun start', async () => {
+            await load('dates-clock');
+            await fillFuture();
+            await setDates({event_date:'2026-12-03',event_end_date:'2026-12-05',
+                'categories[0][scheduled_start_date]':'2026-12-04','categories[0][scheduled_end_date]':'2026-12-05'});
+            const gun = 'categories[0][scheduled_start_date]';
+            const end = 'categories[0][scheduled_end_date]';
+            assert.deepEqual([(await dateState(gun)).min,(await dateState(gun)).max], ['2026-12-03','2026-12-05']);
+            assert.deepEqual([(await dateState(end)).min,(await dateState(end)).max], ['2026-12-04','2026-12-05']);
+            for (const [name,value,flag] of [[gun,'2026-12-02','underflow'],[gun,'2026-12-06','overflow'],
+                [end,'2026-12-03','underflow'],[end,'2026-12-06','overflow']]) {
+                await setDates({[gun]:'2026-12-04',[end]:'2026-12-05',[name]:value});
+                const state = await dateState(name);
+                assert.equal(state.value, value);
+                assert.equal(state[flag], true);
+                assert.equal(state.invalid, true);
+                await click(submit);
+                assert.equal(await open(), false);
+            }
+            await setDates({[gun]:'2026-12-04',[end]:'2026-12-05'});
+            assert.equal((await dateState(gun)).invalid, false);
+            assert.equal((await dateState(end)).invalid, false);
+            await click(submit);
+            assert.equal(await open(), true);
+            await click(cancel);
+        });
+        await t.test('added categories get current independent bounds and removal leaves remaining dates intact', async () => {
+            await click('[data-add-category]');
+            assert.deepEqual([(await dateState('categories[1][scheduled_start_date]')).min,
+                (await dateState('categories[1][scheduled_start_date]')).max], ['2026-12-03','2026-12-05']);
+            assert.equal((await dateState('categories[1][scheduled_end_date]')).min, '2026-12-03');
+            await setDates({'categories[1][scheduled_start_date]':'2026-12-05'});
+            assert.equal((await dateState('categories[1][scheduled_end_date]')).min, '2026-12-05');
+            assert.equal((await dateState('categories[0][scheduled_end_date]')).min, '2026-12-04');
+            await click('[data-category-list] > [data-category-row] [data-remove-category]');
+            assert.equal(await evaluate("document.querySelectorAll('[data-category-list] > [data-category-row]').length"), 1);
+            assert.equal((await dateState('categories[1][scheduled_start_date]')).value, '2026-12-05');
+            assert.equal((await dateState('categories[1][scheduled_end_date]')).min, '2026-12-05');
+        });
+        await t.test('parent date changes flag existing category values and clearing or resetting removes stale limits', async () => {
+            await load('dates-clock');
+            await fillFuture();
+            await setDates({event_date:'2026-12-02',event_end_date:'2026-12-03'});
+            for (const name of ['categories[0][scheduled_start_date]','categories[0][scheduled_end_date]']) {
+                assert.equal((await dateState(name)).value, '2026-12-01');
+                assert.equal((await dateState(name)).underflow, true);
+                assert.equal((await dateState(name)).invalid, true);
+            }
+            await setDates({event_date:'',event_end_date:'','categories[0][scheduled_start_date]':''});
+            assert.equal((await dateState('registration_deadline')).max, '');
+            assert.equal((await dateState('event_end_date')).min, '2026-12-01');
+            assert.deepEqual([(await dateState('categories[0][scheduled_end_date]')).min,
+                (await dateState('categories[0][scheduled_end_date]')).max], ['2026-12-01','']);
+            await evaluate("document.querySelector('form').reset()");
+            assert.equal((await dateState('event_end_date')).invalid, false);
+            assert.equal((await dateState('categories[0][scheduled_end_date]')).min, '2026-12-01');
+        });
+        await t.test('confirmation rechecks dependent dates and category end times before submitting', async () => {
+            await load('dates-clock');
+            await fillFuture();
+            const beforePosts = submissions.length;
+            await click(submit);
+            assert.equal(await open(), true);
+            await evaluate("document.getElementById('registration_deadline').value='2026-12-02'");
+            await click(confirm);
+            assert.equal(await open(), false);
+            assert.equal((await dateState('registration_deadline')).invalid, true);
+            await setDates({registration_deadline:'2026-12-01','categories[0][scheduled_end_time]':'11:00'});
+            await click(submit);
+            assert.equal(await open(), false, 'an end equal to the gun start is not allowed');
+            assert.match(await evaluate("document.getElementsByName('categories[0][scheduled_end_time]')[0].parentElement.textContent"), /must be after its gun start/);
+            await setDates({'categories[0][scheduled_end_time]':'12:00'});
+            await click(submit);
+            assert.equal(await open(), true);
+            await click(cancel);
+            assert.equal(submissions.length, beforePosts);
         });
         assert.deepEqual(errors, []);
     } finally {

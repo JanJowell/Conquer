@@ -1234,8 +1234,8 @@ class EventController extends Controller
                 'title' => $event->title,
                 'event_date' => $event->event_date?->format('Y-m-d'),
                 'event_end_date' => $event->event_end_date?->format('Y-m-d') ?? $event->event_date?->format('Y-m-d'),
-                'start_time' => $event->start_time?->format('H:i'),
-                'end_time' => $event->end_time?->format('H:i'),
+                'start_time' => $event->start_time?->format('H:i:s'),
+                'end_time' => $event->end_time?->format('H:i:s'),
             ])->values()->all())
             ->all();
     }

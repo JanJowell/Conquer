@@ -1,10 +1,19 @@
 import { validateCourse } from './course-map-data.js';
+import { schedulesOverlap, formatBookedSchedule } from './event-manager-schedule.js';
+import { createSubmissionClock, submissionDateErrors, submissionDateBounds, categoryScheduleErrors } from './event-submission-dates.js';
 
 (() => {
     if (window.__eventReviewSubmitInit) return;
     window.__eventReviewSubmitInit = true;
 
     const lifecycle = new WeakMap();
+    const refreshClocks = () => document.querySelectorAll('[data-event-setup-form]')
+        .forEach((form) => lifecycle.get(form)?.refresh());
+    window.addEventListener('focus', refreshClocks);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshClocks(); });
+    // Keep a long-open form current across minute/day boundaries. Recheck again
+    // on every submission and confirmation; this timer never submits anything.
+    window.setInterval(() => { if (!document.hidden) refreshClocks(); }, 30000);
     // All form-level guards (including venue validation) run before this.
     document.addEventListener('submit', (event) => lifecycle.get(event.target)?.finalize(event));
     window.addEventListener('pageshow', (event) => {
@@ -22,6 +31,17 @@ import { validateCourse } from './course-map-data.js';
         const serverSummary = form.querySelector('[data-event-errors]');
         const dialog = form.querySelector('[data-event-review-confirmation]');
         const primary = form.querySelector('[name="intent"][value="submit"]');
+        const managerSelect = form.querySelector('[name="manager_id"]');
+        const availability = form.querySelector('[data-event-manager-availability]');
+        const availabilityMessage = availability?.querySelector('[role="status"]');
+        const managerSchedules = JSON.parse(form.querySelector('[data-event-manager-schedules]')?.textContent || '{}');
+        const scheduleFields = ['event_date', 'event_end_date', 'start_time', 'end_time']
+            .map((name) => form.querySelector(`[name="${name}"]`)).filter(Boolean);
+        const startDate = form.querySelector('[name="event_date"]');
+        const dateSettings = JSON.parse(form.querySelector('[data-event-submission-clock]')?.textContent || '{}');
+        const readClock = createSubmissionClock(dateSettings.now, dateSettings.timeZone);
+        const restrictPastDates = startDate?.hasAttribute('min');
+        let dateEdited = false;
         const confirmButton = dialog?.querySelector('[data-event-review-confirm]');
         const cancelButton = dialog?.querySelector('[data-event-review-cancel]');
         const primaryText = primary?.textContent;
@@ -37,6 +57,24 @@ import { validateCourse } from './course-map-data.js';
 
         const available = (field) => field && field.isConnected && !field.matches(':disabled')
             && field.type !== 'hidden' && !field.readOnly && field.getClientRects().length > 0;
+        const refreshManagerAvailability = () => {
+            const candidate = Object.fromEntries(scheduleFields.map((field) => [field.name, field.value]));
+            const conflictFor = (id) => (managerSchedules[id] || []).find((event) => schedulesOverlap(candidate, event));
+            if (managerSelect) [...managerSelect.options].forEach((option) => {
+                if (!option.value) return;
+                option.dataset.baseLabel ||= option.textContent.trim();
+                const conflict = conflictFor(option.value);
+                option.dataset.conflict = conflict ? 'true' : 'false';
+                option.textContent = option.dataset.baseLabel + (candidate.event_date ? (conflict ? ' — Unavailable' : ' — Available') : '');
+            });
+            const conflict = conflictFor(managerSelect ? managerSelect.value : availability?.dataset.managerId);
+            if (availability && availabilityMessage) {
+                availability.classList.toggle('hidden', !conflict);
+                availabilityMessage.textContent = conflict
+                    ? `You're already assigned to ${formatBookedSchedule(conflict)}. Change this event's dates or times before submitting.` : '';
+            }
+            return conflict;
+        };
         const rows = () => [...form.querySelectorAll('[data-category-list] > [data-category-row]')];
         const mapControls = (row) => [...row.querySelectorAll('[name$="[checkpoint_map_image_upload]"], [data-course-map-value]')];
         const mapGroup = (row) => row?.querySelector('[data-category-map-requirement]');
@@ -65,8 +103,9 @@ import { validateCourse } from './course-map-data.js';
         };
 
         // Follow the same rendered markers as the labels, including cloned rows.
-        // Do not add native constraints: Save Draft and no-JS requests retain
-        // their existing server validation, and inactive panels stay ignored.
+        // Requiredness stays JS-only: Save Draft and no-JS requests retain
+        // server validation, and inactive panels stay ignored. The create-date
+        // floor is bypassed by Save Draft's existing formnovalidate button.
         const requiredFields = () => {
             const fields = new Set();
             form.querySelectorAll('[data-field-requirement="required"]').forEach((marker) => {
@@ -137,6 +176,9 @@ import { validateCourse } from './course-map-data.js';
             const category = () => rows().find((row) => [...row.querySelectorAll('[name]')]
                 .some((field) => field.name.startsWith('categories[' + parts[1] + ']')));
             const fields = () => {
+                // Managers have no reassignment selector. A late server-side
+                // booking conflict must point to the visible schedule instead.
+                if (key === 'manager_id' && !managerSelect) return scheduleFields;
                 if (paymentError) return [...form.querySelectorAll('[name="payment_choices[]"]')];
                 if (key === 'categories') return rows().flatMap((row) => [...row.querySelectorAll('[name$="[status]"]')]);
                 if (mapError && category()) return mapControls(category());
@@ -150,11 +192,51 @@ import { validateCourse } from './course-map-data.js';
 
         const update = (focus = false) => {
             refreshPayment();
+            const scheduleConflict = refreshManagerAvailability();
             const required = requiredFields();
             const issues = new Map();
             const add = (field, message, container) => {
                 if (available(field) && !issues.has(field)) issues.set(field, { message, container });
             };
+            const clock = readClock?.();
+            const candidate = Object.fromEntries([...scheduleFields, form.querySelector('[name="registration_deadline"]')]
+                .filter(Boolean).map((field) => [field.name, field.value]));
+            const floor = restrictPastDates ? (clock?.date || startDate.min) : '';
+            const setDateBounds = (field, bounds) => {
+                if (!field) return;
+                for (const attribute of ['min', 'max']) {
+                    if (bounds[attribute]) field.setAttribute(attribute, bounds[attribute]);
+                    else field.removeAttribute(attribute);
+                }
+                if ((attempted || dateEdited) && field.value) {
+                    if (bounds.min && field.value < bounds.min) add(field, `Choose a date on or after ${bounds.min}.`);
+                    else if (bounds.max && field.value > bounds.max) add(field, `Choose a date on or before ${bounds.max}.`);
+                }
+            };
+            const bounds = submissionDateBounds(candidate, {}, floor);
+            for (const name of ['event_date', 'event_end_date', 'registration_deadline']) {
+                setDateBounds(form.querySelector(`[name="${name}"]`), bounds[name]);
+            }
+            if (attempted || dateEdited) {
+                for (const [name, message] of Object.entries(submissionDateErrors(candidate, clock))) {
+                    const field = form.querySelector(`[name="${name}"]`);
+                    issues.delete(field); // Prefer the explanatory review message over the native bound.
+                    add(field, message);
+                }
+                if (clock && candidate.registration_deadline && candidate.registration_deadline < clock.date) {
+                    add(form.querySelector('[name="registration_deadline"]'), 'Choose today or a future registration deadline before submitting for review.');
+                }
+            }
+            rows().forEach((row) => {
+                const fields = Object.fromEntries(['scheduled_start_date', 'scheduled_end_date', 'scheduled_start_time', 'scheduled_end_time']
+                    .map((name) => [name, row.querySelector(`[name$="[${name}]"]`)]));
+                const category = Object.fromEntries(Object.entries(fields).map(([name, field]) => [name, field?.value]));
+                const categoryBounds = submissionDateBounds(candidate, category, floor);
+                for (const name of ['scheduled_start_date', 'scheduled_end_date']) setDateBounds(fields[name], categoryBounds[name]);
+                if (attempted || dateEdited) for (const [name, message] of Object.entries(categoryScheduleErrors(candidate, category))) {
+                    add(fields[name], message);
+                }
+            });
             if (attempted) {
                 form.querySelectorAll('input, select, textarea').forEach((field) => {
                     if (!available(field)) return;
@@ -179,6 +261,7 @@ import { validateCourse } from './course-map-data.js';
                     && new Date(endDate.value + 'T' + endTime.value) <= new Date(startDate.value + 'T' + startTime.value)) {
                     add(endTime, 'The event end date and time must be after its start date and time.');
                 }
+                if (scheduleConflict) add(startDate, 'Choose dates and times that do not overlap your other event.');
                 if (!categoryRows.some((row) => row.querySelector('[name$="[status]"]')?.value === 'open')) {
                     add(categoryRows[0]?.querySelector('[name$="[status]"]') || form.querySelector('[data-add-category]'),
                         'Add at least one open category.', form.querySelector('[data-category-list]'));
@@ -252,6 +335,7 @@ import { validateCourse } from './course-map-data.js';
             if (confirmButton) confirmButton.disabled = false;
         };
         lifecycle.set(form, {
+            refresh: () => update(),
             close: () => closeConfirmation(false),
             restore: () => { closeConfirmation(false); restoreSubmission(); update(); },
             finalize: (event) => {
@@ -295,14 +379,17 @@ import { validateCourse } from './course-map-data.js';
         });
 
         const changed = (event) => {
+            if (['event_date', 'event_end_date', 'registration_deadline', 'start_time', 'end_time'].includes(event.target.name)
+                || /^categories\[\d+\]\[scheduled_(?:start|end)_(?:date|time)\]$/.test(event.target.name)) dateEdited = true;
             serverIssues.forEach((issue) => {
-                if (issue.fields().includes(event.target)) issue.active = false;
+                if (issue.fields().includes(event.target) || (issue.key === 'start_time' && event.target === startDate)) issue.active = false;
             });
             // Existing cutoff/venue/category listeners finish conditional state first.
             queueMicrotask(() => update());
         };
         form.addEventListener('input', changed);
         form.addEventListener('change', changed);
+        form.addEventListener('focusin', () => update());
         form.addEventListener('click', (event) => {
             const button = event.target.closest('button');
             if (button?.name === 'intent') {
@@ -362,6 +449,7 @@ import { validateCourse } from './course-map-data.js';
         form.addEventListener('reset', () => {
             closeConfirmation(false);
             attempted = false;
+            dateEdited = false;
             queueMicrotask(() => update());
         });
         // Dependent location selects become enabled asynchronously.
