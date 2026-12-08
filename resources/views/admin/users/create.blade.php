@@ -9,26 +9,24 @@
 @endphp
 <div class="min-h-screen bg-[#f7f8fc] px-4 py-6 sm:px-6 lg:px-8">
 
-    <div class="mx-auto max-w-3xl space-y-6">
+    <div data-user-create-page class="mx-auto max-w-[1400px] space-y-6">
         {{-- Header --}}
-        <div class="rounded-[1.75rem] bg-white p-6 shadow-[0_8px_24px_rgba(148,163,184,0.12)] sm:p-7">
-            <div class="rounded-[1.5rem] bg-white px-6 py-5">
-                <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <p class="text-xs font-semibold uppercase tracking-wide text-indigo-400">Admin Panel</p>
-                        <h1 class="mt-2 text-3xl font-bold tracking-tight text-slate-700">Create New User</h1>
-                        <p class="mt-2 text-sm text-slate-500">
-                            Add a new user account and complete their profile details.
-                        </p>
-                    </div>
+        <header class="rounded-[1.75rem] bg-white p-5 shadow-[0_8px_24px_rgba(148,163,184,0.12)] sm:p-6">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                    <p class="text-xs font-semibold uppercase tracking-wide text-indigo-400">Admin Panel</p>
+                    <h1 class="mt-2 text-3xl font-bold tracking-tight text-slate-700">Create New User</h1>
+                    <p class="mt-2 text-sm text-slate-500">
+                        Add a new user account and complete their profile details.
+                    </p>
+                </div>
 
-                    <div class="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-400">
-                        <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
-                        User Creation Form
-                    </div>
+                <div class="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-400">
+                    <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+                    User Creation Form
                 </div>
             </div>
-        </div>
+        </header>
 
         <section class="rounded-[1.75rem] bg-white p-5 shadow-[0_8px_24px_rgba(148,163,184,0.12)]" aria-labelledby="account-capacity-heading">
             <div>
@@ -62,9 +60,9 @@
             <form method="POST" action="{{ route('admin.users.store') }}">
                 @csrf
 
-                <div class="space-y-8 p-5 sm:p-6 lg:p-8">
+                <div class="space-y-6 p-5 sm:p-6">
                     {{-- Basic Information --}}
-                    <section class="rounded-[1.5rem] bg-white p-5 shadow-[0_8px_24px_rgba(148,163,184,0.12)]">
+                    <section>
                         <div class="mb-5">
                             <p class="text-xs font-semibold uppercase tracking-wide text-indigo-400">Section 01</p>
                             <h3 class="mt-2 text-xl font-bold text-slate-700">Basic Information</h3>
@@ -251,7 +249,7 @@
                     {{-- Personal Information --}}
                     <section
                         id="participant-personal-information"
-                        class="{{ old('role', $runnerRole) === $runnerRole ? '' : 'hidden' }} rounded-[1.5rem] bg-white p-5 shadow-[0_8px_24px_rgba(148,163,184,0.12)]"
+                        class="{{ old('role', $runnerRole) === $runnerRole ? '' : 'hidden' }} border-t border-slate-100 pt-6"
                         aria-hidden="{{ old('role', $runnerRole) === $runnerRole ? 'false' : 'true' }}"
                     >
                         <div class="mb-5">

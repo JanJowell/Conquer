@@ -3,6 +3,27 @@
 use App\Models\User;
 use Illuminate\Support\Facades\Notification;
 
+test('user creation uses a wide page and responsive field columns without changing its form contract', function () {
+    $admin = User::factory()->create([
+        'role' => User::ROLE_SUPER_ADMIN,
+        'email_verified_at' => now(),
+    ]);
+
+    $response = $this->actingAs($admin)->get(route('admin.users.create'))->assertOk();
+    $document = new DOMDocument;
+    @$document->loadHTML($response->getContent());
+    $page = new DOMXPath($document);
+    $container = $page->query('//*[@data-user-create-page]')->item(0);
+    $form = $page->query('//*[@data-user-create-page]//form')->item(0);
+
+    expect($container->getAttribute('class'))->toContain('max-w-[1400px]')->not->toContain('max-w-3xl')
+        ->and($form->getAttribute('method'))->toBe('POST')
+        ->and($form->getAttribute('action'))->toBe(route('admin.users.store'))
+        ->and($page->query('//*[@data-user-create-page]//input[@name="_token"]')->length)->toBe(1)
+        ->and($page->query('//*[@data-user-create-page]//div[contains(@class,"grid-cols-1") and contains(@class,"md:grid-cols-2")]')->length)->toBe(2)
+        ->and($page->query('//*[@data-user-create-page]//button[@type="submit"]')->length)->toBe(1);
+});
+
 test('personal information section is shown only for participant account creation', function () {
     $admin = User::factory()->create([
         'role' => User::ROLE_SUPER_ADMIN,
