@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Event;
+use App\Models\EventRevision;
 use App\Models\User;
 use App\Services\EventReviewWorkflow;
 
@@ -46,7 +47,7 @@ test('create edit and revision forms provide an accessible non-submitting confir
     $publishedBefore = $published ? $workflow->snapshot($published) : null;
     $auditCount = $event?->reviews()->count() ?? 0;
     $response = $this->actingAs($manager)->get($event ? route('admin.events.edit', $event) : route('admin.events.create'))
-        ->assertOk()->assertSee('Keep Editing')->assertSee('css/event-review-submit.css', false)
+        ->assertOk()->assertSee('Go back')->assertSee('css/event-review-submit.css', false)
         ->assertSee('Editing will be locked while it is pending unless you withdraw the submission.');
     if ($mode === 'revision') {
         $response->assertSee('Submit changes for review?')
@@ -75,6 +76,11 @@ test('create edit and revision forms provide an accessible non-submitting confir
         ->and($xpath->query('.//form | .//input', $dialog)->length)->toBe(0)
         ->and($xpath->query('//form[@data-event-setup-form]//button[@name="intent" and @value="submit" and @type="submit" and not(@disabled)]')->length)->toBe(1)
         ->and($xpath->query('//form[@data-event-setup-form]//button[@name="intent" and @value="draft" and @formnovalidate]')->length)->toBe(1);
+    expect($xpath->query('.//section[@data-event-review-summary and @aria-label="Event summary"]', $dialog)->length)->toBe(1)
+        ->and($xpath->query('.//*[@data-event-review-summary-title]', $dialog)->length)->toBe(1)
+        ->and($xpath->query('.//*[@data-event-review-summary-start]', $dialog)->length)->toBe(1)
+        ->and($xpath->query('.//*[@data-event-review-summary-end]', $dialog)->length)->toBe(1);
+    $response->assertSee('Times follow '.config('app.timezone').'.');
     if ($event) {
         expect($workflow->snapshot($event->fresh()))->toBe($before)->and($event->fresh()->review_status)->toBe('draft')
             ->and($event->reviews()->count())->toBe($auditCount);
@@ -86,3 +92,14 @@ test('create edit and revision forms provide an accessible non-submitting confir
             ->and($published->fresh()->review_status)->toBe('approved');
     }
 })->with(['create', 'edit', 'revision']);
+
+test('reactivation confirmation preserves its cancellation warning and escapes the event title', function () {
+    $event = new Event(['title' => '<img src=x onerror=alert(1)> & synthetic title']);
+    $event->revision_of_id = 900000;
+    $event->setRelation('revisionRequest', new EventRevision(['purpose' => 'reactivation']));
+    $html = view('admin.events.partials.submission-confirmation', ['event' => $event])->render();
+
+    expect($html)->toContain('Submit changes for review?', 'The original event stays Cancelled and closed until Admin approves reactivation.',
+        '&lt;img src=x onerror=alert(1)&gt; &amp; synthetic title')
+        ->not->toContain('<img src=x', 'The currently published event will stay unchanged');
+});

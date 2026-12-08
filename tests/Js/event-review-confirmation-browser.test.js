@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -192,7 +192,7 @@ test('event review confirmation preserves validated setup and submits only once 
         await evaluate(`fillSetup(); document.querySelector('[name="payment_choices[]"]').click();
             document.getElementsByName('categories[0][price_amount]')[0].value = '500';
             document.getElementsByName('categories[0][price_amount]')[0].dispatchEvent(new Event('change',{bubbles:true}));`);
-        await t.test('Keep Editing and Escape preserve values files and selected payment and restore focus', async () => {
+        await t.test('Go back and Escape preserve values files and selected payment and restore focus', async () => {
             const before = await evaluate('setupSnapshot()');
             await click(submit);
             assert.equal(await open(), true);
@@ -216,6 +216,67 @@ test('event review confirmation preserves validated setup and submits only once 
             await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
             assert.equal(await open(), false);
             assert.deepEqual(await evaluate('setupSnapshot()'), before);
+            assert.equal(submissions.length, 1);
+        });
+        await t.test('summary shows the current title and schedule without converting to the device timezone', async () => {
+            await client.send('Emulation.setTimezoneOverride', { timezoneId: 'Pacific/Honolulu' });
+            const before = await evaluate('setupSnapshot()');
+            await click(submit);
+            assert.equal(await evaluate("document.querySelector('[data-event-review-summary-title]').textContent"), 'Synthetic confirmation event');
+            assert.equal(await evaluate("document.querySelector('[data-event-review-summary-start]').textContent"), 'Dec 1, 2026 at 6:00 AM');
+            assert.equal(await evaluate("document.querySelector('[data-event-review-summary-end]').textContent"), 'Dec 1, 2026 at 12:00 PM');
+            assert.match(await evaluate("document.querySelector('[data-event-review-summary]').textContent"), /Asia\/Manila/);
+            assert.equal(await evaluate(`document.querySelector('${cancel}').textContent.trim()`), 'Go back');
+            assert.equal(await evaluate(`document.querySelector('${confirm}').textContent.trim()`), 'Submit for review');
+            if (process.env.EVENT_REVIEW_SCREENSHOT_DIR) {
+                const directory = resolve(process.env.EVENT_REVIEW_SCREENSHOT_DIR);
+                assert.ok(directory.startsWith(resolve(root, 'storage/app/private') + sep));
+                await mkdir(directory, { recursive: true });
+                for (const [label, width] of [['desktop', 1280], ['mobile', 375]]) {
+                    await client.send('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: false });
+                    const shot = await client.send('Page.captureScreenshot', { format: 'png' });
+                    await writeFile(join(directory, label + '.png'), Buffer.from(shot.data, 'base64'));
+                }
+                await client.send('Emulation.clearDeviceMetricsOverride');
+            }
+            await click(cancel);
+            assert.deepEqual(await evaluate('setupSnapshot()'), before);
+            assert.equal(submissions.length, 1);
+        });
+        await t.test('reopening refreshes edited values and keeps overnight dates distinct', async () => {
+            await evaluate(`document.getElementById('title').value = 'Updated overnight event';
+                document.getElementById('end_time').value = '01:00';
+                document.getElementById('event_end_date').value = '2026-12-02';`);
+            await click(submit);
+            assert.equal(await open(), true);
+            assert.equal(await evaluate("document.querySelector('[data-event-review-summary-title]').textContent"), 'Updated overnight event');
+            assert.equal(await evaluate("document.querySelector('[data-event-review-summary-end]').textContent"), 'Dec 2, 2026 at 1:00 AM');
+            await click(cancel);
+            await evaluate('fillSetup()');
+            assert.equal(submissions.length, 1);
+        });
+        await t.test('HTML-looking and long titles remain text and the dialog fits narrow short screens', async () => {
+            const title = '<img src=x onerror="window.syntheticSummaryUnsafe=true"> & ' + 'x'.repeat(180);
+            await evaluate(`document.getElementById('title').value = ${JSON.stringify(title)}`);
+            await click(submit);
+            assert.equal(await evaluate("document.querySelector('[data-event-review-summary-title]').textContent"), title);
+            assert.equal(await evaluate("!document.querySelector('[data-event-review-summary] img') && !window.syntheticSummaryUnsafe"), true);
+            for (const [width, height] of [[320, 800], [375, 480], [1280, 800]]) {
+                await client.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+                assert.equal(await evaluate(`(() => {
+                    const modal = document.querySelector('${dialog}'); const box = modal.getBoundingClientRect();
+                    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
+                        && modal.scrollWidth <= modal.clientWidth;
+                })()`), true, 'dialog stays within viewport and scrolls vertically instead of overflowing');
+                assert.equal(await evaluate(`(() => {
+                    const button = document.querySelector('${confirm}'); button.scrollIntoView({block:'nearest'});
+                    const box = button.getBoundingClientRect();
+                    return box.top >= 0 && box.bottom <= innerHeight;
+                })()`), true, 'confirmation remains reachable on a short viewport');
+            }
+            await client.send('Emulation.clearDeviceMetricsOverride');
+            await click(cancel);
+            await evaluate('fillSetup()');
             assert.equal(submissions.length, 1);
         });
         await t.test('confirmation revalidates and honors other guards instead of bypassing them', async () => {
@@ -315,14 +376,16 @@ test('event review confirmation preserves validated setup and submits only once 
             await until("document.querySelector('[data-event-errors]').hidden");
             assert.notEqual(await evaluate("document.getElementById('event_date').getAttribute('aria-invalid')"), 'true');
         });
-        for (const [mode, revision] of [['saved-empty', false], ['confirmation-revision', true]]) {
+        for (const [mode, revision] of [['saved-empty', false], ['confirmation-revision', true], ['confirmation-reactivation', true]]) {
             await t.test(mode + ' uses the right copy and works at narrow widths', async () => {
                 await load(mode);
                 await evaluate('fillSetup()');
                 await click(submit);
                 assert.equal(await open(), true);
                 assert.match(await evaluate("document.getElementById('event-review-confirmation-title').textContent"), revision ? /Submit changes for review/ : /Submit event for review/);
-                if (revision) assert.match(await evaluate("document.getElementById('event-review-confirmation-description').textContent"), /published event will stay unchanged/);
+                if (mode === 'confirmation-reactivation') {
+                    assert.match(await evaluate("document.getElementById('event-review-confirmation-description').textContent"), /original event stays Cancelled and closed until Admin approves reactivation/);
+                } else if (revision) assert.match(await evaluate("document.getElementById('event-review-confirmation-description').textContent"), /published event will stay unchanged/);
                 for (const width of [320, 375, 1280]) {
                     await client.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
                     assert.equal(await evaluate(`(() => { const box = document.querySelector('${dialog}').getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight; })()`), true);
@@ -332,12 +395,17 @@ test('event review confirmation preserves validated setup and submits only once 
             });
         }
         await t.test('older-browser fallback still requires a decision and retains review intent', async () => {
+            await load('confirmation-revision');
+            await evaluate('fillSetup()');
             await evaluate(`document.querySelector('${dialog}').showModal = undefined; window.fallbackMessages = [];
                 window.confirm = message => { fallbackMessages.push(message); return false; };
                 document.querySelector('form').requestSubmit();`);
             assert.equal(submissions.length, 2);
             assert.equal(await open(), false);
             assert.match(await evaluate('fallbackMessages[0]'), /published event will stay unchanged/);
+            assert.match(await evaluate('fallbackMessages[0]'), /Synthetic confirmation event/);
+            assert.match(await evaluate('fallbackMessages[0]'), /Dec 1, 2026 at 6:00 AM/);
+            assert.match(await evaluate('fallbackMessages[0]'), /Asia\/Manila/);
             await evaluate("window.fallbackConfirmCount = 0; window.confirm = () => { fallbackConfirmCount++; return true; }; document.querySelector('form').requestSubmit(); document.querySelector('form').requestSubmit()");
             await waitForPosts(3);
             assert.equal(await evaluate('fallbackConfirmCount'), 1);

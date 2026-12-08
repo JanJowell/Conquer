@@ -44,6 +44,28 @@ import { createSubmissionClock, submissionDateErrors, submissionDateBounds, cate
         let dateEdited = false;
         const confirmButton = dialog?.querySelector('[data-event-review-confirm]');
         const cancelButton = dialog?.querySelector('[data-event-review-cancel]');
+        const refreshConfirmationSummary = () => {
+            if (!dialog) return;
+            const title = dialog.querySelector('[data-event-review-summary-title]');
+            if (title) title.textContent = form.querySelector('[name="title"]')?.value.trim() || 'Your event';
+            const formatSchedule = (date, time) => {
+                const parts = /^(?:([01]\d|2[0-3])):([0-5]\d)(?::([0-5]\d))?$/.exec(time || '');
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !parts) return 'Not set';
+                // These are wall-clock form values in Laravel's stated timezone,
+                // not instants to convert into the browser/device timezone.
+                const calendarDate = new Date(date + 'T00:00:00Z');
+                if (!Number.isFinite(calendarDate.getTime())) return 'Not set';
+                const label = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(calendarDate);
+                const hour = Number(parts[1]);
+                const seconds = parts[3] && parts[3] !== '00' ? ':' + parts[3] : '';
+                return `${label} at ${hour % 12 || 12}:${parts[2]}${seconds} ${hour < 12 ? 'AM' : 'PM'}`;
+            };
+            for (const [suffix, dateName, timeName] of [['start', 'event_date', 'start_time'], ['end', 'event_end_date', 'end_time']]) {
+                const target = dialog.querySelector(`[data-event-review-summary-${suffix}]`);
+                if (target) target.textContent = formatSchedule(form.querySelector(`[name="${dateName}"]`)?.value,
+                    form.querySelector(`[name="${timeName}"]`)?.value);
+            }
+        };
         const primaryText = primary?.textContent;
         const previousBusy = form.getAttribute('aria-busy');
         const busyButtons = new Map();
@@ -429,11 +451,12 @@ import { createSubmissionClock, submissionDateErrors, submissionDateBounds, cate
             event.preventDefault();
             if (dialog?.open || pendingSubmitter || !submitter) return;
             pendingSubmitter = submitter;
+            refreshConfirmationSummary();
             if (typeof dialog?.showModal === 'function') {
                 dialog.showModal();
                 cancelButton?.focus();
             } else {
-                const message = ['#event-review-confirmation-title', '#event-review-confirmation-description']
+                const message = ['#event-review-confirmation-title', '[data-event-review-summary]', '#event-review-confirmation-description']
                     .map((selector) => dialog?.querySelector(selector)?.textContent.trim()).filter(Boolean).join('\n\n');
                 // A synchronous confirm returns inside the original submit
                 // event. Browsers suppress re-entrant requestSubmit calls.

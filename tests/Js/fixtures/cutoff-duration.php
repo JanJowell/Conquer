@@ -2,6 +2,7 @@
 
 use App\Models\Category;
 use App\Models\Event;
+use App\Models\EventRevision;
 use App\Models\SavedPaymentOption;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -67,7 +68,7 @@ if (($argv[2] ?? '') === 'dates-server-error') {
 }
 $event = null;
 $categoryRows = null;
-if (in_array($argv[2] ?? '', ['saved-banner', 'saved-image', 'saved-course', 'invalid-course', 'saved-empty', 'confirmation-revision', 'dates-history'], true)) {
+if (in_array($argv[2] ?? '', ['saved-banner', 'saved-image', 'saved-course', 'invalid-course', 'saved-empty', 'confirmation-revision', 'confirmation-reactivation', 'dates-history'], true)) {
     // The real edit form checks readiness through model queries. Create only
     // an ephemeral in-memory schema; never connect this fixture to a real DB.
     if (config('database.default') !== 'sqlite' || config('database.connections.sqlite.database') !== ':memory:') {
@@ -79,8 +80,11 @@ if (in_array($argv[2] ?? '', ['saved-banner', 'saved-image', 'saved-course', 'in
     $event = new Event(['title' => 'Synthetic saved draft', 'venue' => 'Synthetic venue',
         'banner_image' => 'events/banners/synthetic-existing.png']);
     $event->id = 900001;
-    if (in_array($argv[2] ?? '', ['confirmation-revision', 'dates-history'], true)) {
+    if (in_array($argv[2] ?? '', ['confirmation-revision', 'confirmation-reactivation', 'dates-history'], true)) {
         $event->revision_of_id = 900000;
+    }
+    if (($argv[2] ?? '') === 'confirmation-reactivation') {
+        $event->setRelation('revisionRequest', new EventRevision(['purpose' => 'reactivation']));
     }
     if (($argv[2] ?? '') === 'dates-history') {
         $event->event_date = '2026-11-29';
